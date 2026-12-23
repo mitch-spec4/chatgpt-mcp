@@ -4,7 +4,7 @@ import { createChatGPT } from "./providers/chatgpt.js";
 import { createClaude } from "./providers/claude.js";
 import { createGemini } from "./providers/gemini.js";
 import type { Provider } from "./providers/types.js";
-import { localSpace, remoteSpace, vercelBlobFile } from "./space.js";
+import { localSpace, missingSpace, postgresFile, remoteSpace } from "./space.js";
 import { SharedStore } from "./store.js";
 
 function orExit<T>(start: () => T, hint = ""): T {
@@ -18,10 +18,10 @@ function orExit<T>(start: () => T, hint = ""): T {
 
 const config = orExit(() => loadConfig(process.env));
 const space = orExit(
-  () =>
-    config.useVercelBlob
-      ? remoteSpace(vercelBlobFile())
-      : localSpace(new SharedStore(config.dataDir)),
+  () => {
+    if (config.databaseUrl) return remoteSpace(postgresFile(config.databaseUrl));
+    return config.hasDisk ? localSpace(new SharedStore(config.dataDir)) : missingSpace();
+  },
   `Could not open the shared space. Check that DATA_DIR (${config.dataDir}) is writable: `,
 );
 

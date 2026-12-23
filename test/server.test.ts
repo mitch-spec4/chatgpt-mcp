@@ -519,10 +519,9 @@ test("config allows no API keys but rejects weak secrets and a PUBLIC_URL with a
   const vercel = {
     ...good, PUBLIC_URL: undefined, VERCEL: "1", VERCEL_PROJECT_PRODUCTION_URL: "hub.vercel.app",
   };
-  assert.throws(() => loadConfig(vercel), /Blob store/);
-  const deployed = loadConfig({ ...vercel, BLOB_STORE_ID: "store_1" });
+  const deployed = loadConfig(vercel);
   assert.equal(deployed.mcpUrl.href, "https://hub.vercel.app/mcp");
-  assert.equal(deployed.useVercelBlob, true);
+  assert.equal(deployed.hasDisk, false);
   assert.throws(() => loadConfig({ ...good, AUTH_SECRET: "short" }), /AUTH_SECRET/);
   assert.throws(() => loadConfig({ ...good, PUBLIC_URL: "https://x.example/mcp" }), /PUBLIC_URL/);
 });

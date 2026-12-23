@@ -22,10 +22,8 @@ const EnvSchema = z.object({
   MODEL_TIMEOUT_MS: withDefault("120000").pipe(z.coerce.number<string>().int().positive()),
   ALLOWED_REDIRECT_URIS: withDefault(""),
   DATA_DIR: withDefault("./data"),
-  // Vercel sets the rest.
+  DATABASE_URL: optional,
   VERCEL: optional,
-  BLOB_STORE_ID: optional,
-  BLOB_READ_WRITE_TOKEN: optional,
 });
 
 export interface Config {
@@ -45,8 +43,10 @@ export interface Config {
   modelTimeoutMs: number;
   allowedRedirectUris: string[];
   dataDir: string;
-  /** Keep the shared space in Vercel Blob instead of dataDir. */
-  useVercelBlob: boolean;
+  /** Postgres to keep the shared space in, instead of dataDir. */
+  databaseUrl?: string;
+  /** Vercel has no lasting disk, so items saved to dataDir would silently disappear. */
+  hasDisk: boolean;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
@@ -65,11 +65,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   if (publicUrl.pathname !== "/" || publicUrl.search || publicUrl.hash) {
     throw new Error("Invalid configuration:\n  PUBLIC_URL: must be an origin only, without /mcp");
   }
-  const useVercelBlob = Boolean(e.BLOB_STORE_ID || e.BLOB_READ_WRITE_TOKEN);
-  if (e.VERCEL && !useVercelBlob) {
-    // Vercel has no lasting disk, so shared items would silently disappear.
-    throw new Error("Invalid configuration:\n  Connect a private Blob store to this Vercel project");
-  }
   return {
     openaiApiKey: e.OPENAI_API_KEY,
     anthropicApiKey: e.ANTHROPIC_API_KEY,
@@ -85,6 +80,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     modelTimeoutMs: e.MODEL_TIMEOUT_MS,
     allowedRedirectUris: e.ALLOWED_REDIRECT_URIS.split(",").map((s) => s.trim()).filter(Boolean),
     dataDir: e.DATA_DIR,
-    useVercelBlob,
+    databaseUrl: e.DATABASE_URL,
+    hasDisk: !e.VERCEL,
   };
 }

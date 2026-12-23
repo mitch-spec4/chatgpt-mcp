@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { BlobPreconditionFailedError, get, put } from "@vercel/blob";
+import pg from "pg";
 import { DATABASE_FILE, SharedStore } from "./store.js";
 
 /** Where the shared store lives between tool calls. */
@@ -83,32 +83,77 @@ export function remoteSpace(file: RemoteFile): SharedSpace {
   };
 }
 
-/** The remote file in a private Vercel Blob store. Credentials come from the environment. */
-export function vercelBlobFile(pathname = "shared.db"): RemoteFile {
-  const read: RemoteFile["read"] = async (known) => {
-    const found = await get(pathname, { access: "private", useCache: false, ifNoneMatch: known });
-    if (!found) return undefined;
-    if (found.statusCode === 304) return "unchanged";
-    const bytes = new Uint8Array(await new Response(found.stream).arrayBuffer());
-    return { bytes, etag: found.blob.etag };
+/** Stands in until storage is connected, so the rest of the hub still works. */
+export function missingSpace(): SharedSpace {
+  const fail = async () => {
+    throw new Error("The shared space has no storage yet. Connect a Neon database and redeploy.");
   };
+  return { read: fail, write: fail, close() {} };
+}
+
+/** The remote file as one row in a Postgres database. */
+export function postgresFile(connectionString: string, name = DATABASE_FILE): RemoteFile {
+  // A connection per operation: a paused serverless instance can't keep one alive.
+  async function connected<T>(use: (client: pg.Client) => Promise<T>): Promise<T> {
+    const client = new pg.Client({
+      connectionString,
+      connectionTimeoutMillis: 15_000,
+      query_timeout: 30_000,
+    });
+    // Without a listener, a connection dropped by the database would crash the process.
+    client.on("error", () => {});
+    try {
+      await client.connect();
+      return await use(client);
+    } finally {
+      await client.end().catch(() => {});
+    }
+  }
+  const hasCode = (error: unknown, ...codes: string[]) =>
+    codes.includes((error as { code?: string }).code ?? "");
+
   return {
-    read,
-    async write(bytes, known) {
-      try {
-        await put(pathname, Buffer.from(bytes), {
-          access: "private",
-          contentType: "application/vnd.sqlite3",
-          // Without ifMatch, the upload is refused if the file already exists.
-          ...(known === undefined ? {} : { ifMatch: known, allowOverwrite: true }),
-        });
-        return true;
-      } catch (error) {
-        if (error instanceof BlobPreconditionFailedError) return false;
-        // The first save has no dedicated error for losing the race, so look.
-        if (known === undefined && (await read())) return false;
-        throw error;
-      }
-    },
+    read: (known) =>
+      connected(async (client) => {
+        try {
+          const { rows } = await client.query<{ version: number; bytes: Buffer | null }>(
+            `SELECT version, CASE WHEN version = $2 THEN NULL ELSE bytes END AS bytes
+             FROM hub_files WHERE name = $1`,
+            [name, known === undefined ? null : Number(known)],
+          );
+          const row = rows[0];
+          if (!row) return undefined;
+          return row.bytes ? { bytes: row.bytes, etag: String(row.version) } : "unchanged";
+        } catch (error) {
+          if (hasCode(error, "42P01")) return undefined; // The table doesn't exist yet.
+          throw error;
+        }
+      }),
+    write: (bytes, known) =>
+      connected(async (client) => {
+        const content = Buffer.from(bytes);
+        if (known !== undefined) {
+          const { rowCount } = await client.query(
+            "UPDATE hub_files SET bytes = $2, version = version + 1 WHERE name = $1 AND version = $3",
+            [name, content, Number(known)],
+          );
+          return rowCount === 1;
+        }
+        try {
+          await client.query(
+            `CREATE TABLE IF NOT EXISTS hub_files (
+               name text PRIMARY KEY, version integer NOT NULL, bytes bytea NOT NULL)`,
+          );
+        } catch (error) {
+          // Someone else is creating it at this very moment.
+          if (hasCode(error, "23505", "42P07")) return false;
+          throw error;
+        }
+        const { rowCount } = await client.query(
+          "INSERT INTO hub_files (name, version, bytes) VALUES ($1, 1, $2) ON CONFLICT DO NOTHING",
+          [name, content],
+        );
+        return rowCount === 1;
+      }),
   };
 }
