@@ -15,6 +15,7 @@ import { type Config, loadConfig } from "../src/config.js";
 import { createChatGPT } from "../src/providers/chatgpt.js";
 import { createClaude } from "../src/providers/claude.js";
 import { createGemini } from "../src/providers/gemini.js";
+import { localSpace, type RemoteFile, remoteSpace } from "../src/space.js";
 import { SharedStore } from "../src/store.js";
 
 const PASSWORD = "correct horse battery";
@@ -112,7 +113,7 @@ const chatgptSays = (text: string, annotations: object[] = []): Reply => ({
 let base: string;
 let config: Config;
 const app = http.createServer();
-const store = new SharedStore(":memory:");
+const space = localSpace(new SharedStore(":memory:"));
 
 before(async () => {
   await new Promise<void>((done) => upstream.listen(0, "127.0.0.1", done));
@@ -132,7 +133,7 @@ before(async () => {
   app.on(
     "request",
     createApp(config, {
-      store,
+      space,
       providers: [
         createChatGPT({ apiKey: "o", model: config.chatgptModel, baseURL: `${upstreamUrl}/v1` }),
         createClaude({ apiKey: "a", model: config.claudeModel, baseURL: upstreamUrl }),
@@ -390,6 +391,34 @@ test("shared items survive a restart", () => {
   rmSync(dir, { recursive: true });
 });
 
+test("without a disk, simultaneous saves from separate instances are all kept", async () => {
+  let saved: { bytes: Uint8Array; etag: string } | undefined;
+  let writes = 0;
+  const pause = () => new Promise((done) => setTimeout(done, 5));
+  const file: RemoteFile = {
+    async read(known) {
+      await pause();
+      return saved && saved.etag === known ? "unchanged" : saved;
+    },
+    async write(bytes, known) {
+      await pause();
+      if (saved?.etag !== known) return false;
+      saved = { bytes, etag: String(++writes) };
+      return true;
+    },
+  };
+  const [a, b, c] = [remoteSpace(file), remoteSpace(file), remoteSpace(file)];
+  const add = (title: string) => (s: SharedStore) =>
+    s.add({ title, content: `about ${title}`, savedBy: "Claude" });
+  const items = await Promise.all([a.write(add("one")), b.write(add("two")), c.write(add("three"))]);
+  assert.deepEqual(items.map((i) => i.id).sort(), [1, 2, 3]);
+  assert.equal((await a.read((s) => s.search({ limit: 5 }))).length, 3);
+  assert.equal((await b.read((s) => s.search({ query: "three", limit: 5 })))[0]!.title, "three");
+
+  assert.equal(await a.write((s) => s.delete(99)), false);
+  assert.equal(writes, 3, "nothing is uploaded when nothing changed");
+});
+
 test("ask_chatgpt returns sources and doesn't store the response", async () => {
   chatgptReplies = [chatgptSays("Hi", [{ type: "url_citation", url: "https://c.example", title: "C" }])];
   const { texts } = await call("ask_chatgpt", { prompt: "hi", web_search: true }, "Gemini");
@@ -487,6 +516,13 @@ test("config allows no API keys but rejects weak secrets and a PUBLIC_URL with a
   };
   assert.equal(loadConfig({ ...good, PORT: "" }).port, 3000);
   assert.equal(loadConfig({ ...good, ANTHROPIC_API_KEY: "" }).anthropicApiKey, undefined);
+  const vercel = {
+    ...good, PUBLIC_URL: undefined, VERCEL: "1", VERCEL_PROJECT_PRODUCTION_URL: "hub.vercel.app",
+  };
+  assert.throws(() => loadConfig(vercel), /Blob store/);
+  const deployed = loadConfig({ ...vercel, BLOB_STORE_ID: "store_1" });
+  assert.equal(deployed.mcpUrl.href, "https://hub.vercel.app/mcp");
+  assert.equal(deployed.useVercelBlob, true);
   assert.throws(() => loadConfig({ ...good, AUTH_SECRET: "short" }), /AUTH_SECRET/);
   assert.throws(() => loadConfig({ ...good, PUBLIC_URL: "https://x.example/mcp" }), /PUBLIC_URL/);
 });

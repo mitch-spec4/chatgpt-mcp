@@ -9,7 +9,7 @@ import { PasswordOAuthProvider, SCOPE } from "./auth.js";
 import type { Config } from "./config.js";
 import { createMcpServer } from "./mcp.js";
 import type { Provider } from "./providers/types.js";
-import type { SharedStore } from "./store.js";
+import type { SharedSpace } from "./space.js";
 
 function parseBasic(encoded: string): { username: string; password: string } {
   const decoded = Buffer.from(encoded, "base64").toString();
@@ -20,7 +20,7 @@ function parseBasic(encoded: string): { username: string; password: string } {
 
 export function createApp(
   config: Config,
-  { providers, store }: { providers: Provider[]; store: SharedStore },
+  { providers, space }: { providers: Provider[]; space: SharedSpace },
 ): Express {
   const app = express();
   app.disable("x-powered-by");
@@ -70,7 +70,7 @@ export function createApp(
     const server = createMcpServer({
       app: String(req.auth?.extra?.app),
       providers,
-      store,
+      space,
       timeoutMs: config.modelTimeoutMs,
     });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });

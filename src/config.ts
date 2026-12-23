@@ -22,6 +22,10 @@ const EnvSchema = z.object({
   MODEL_TIMEOUT_MS: withDefault("120000").pipe(z.coerce.number<string>().int().positive()),
   ALLOWED_REDIRECT_URIS: withDefault(""),
   DATA_DIR: withDefault("./data"),
+  // Vercel sets the rest.
+  VERCEL: optional,
+  BLOB_STORE_ID: optional,
+  BLOB_READ_WRITE_TOKEN: optional,
 });
 
 export interface Config {
@@ -41,10 +45,17 @@ export interface Config {
   modelTimeoutMs: number;
   allowedRedirectUris: string[];
   dataDir: string;
+  /** Keep the shared space in Vercel Blob instead of dataDir. */
+  useVercelBlob: boolean;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
-  const parsed = EnvSchema.safeParse(env);
+  const parsed = EnvSchema.safeParse({
+    ...env,
+    PUBLIC_URL:
+      env.PUBLIC_URL ||
+      (env.VERCEL_PROJECT_PRODUCTION_URL && `https://${env.VERCEL_PROJECT_PRODUCTION_URL}`),
+  });
   if (!parsed.success) {
     const problems = parsed.error.issues.map((i) => `  ${i.path.join(".")}: ${i.message}`);
     throw new Error(`Invalid configuration:\n${problems.join("\n")}`);
@@ -53,6 +64,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const publicUrl = new URL(e.PUBLIC_URL);
   if (publicUrl.pathname !== "/" || publicUrl.search || publicUrl.hash) {
     throw new Error("Invalid configuration:\n  PUBLIC_URL: must be an origin only, without /mcp");
+  }
+  const useVercelBlob = Boolean(e.BLOB_STORE_ID || e.BLOB_READ_WRITE_TOKEN);
+  if (e.VERCEL && !useVercelBlob) {
+    // Vercel has no lasting disk, so shared items would silently disappear.
+    throw new Error("Invalid configuration:\n  Connect a private Blob store to this Vercel project");
   }
   return {
     openaiApiKey: e.OPENAI_API_KEY,
@@ -69,5 +85,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     modelTimeoutMs: e.MODEL_TIMEOUT_MS,
     allowedRedirectUris: e.ALLOWED_REDIRECT_URIS.split(",").map((s) => s.trim()).filter(Boolean),
     dataDir: e.DATA_DIR,
+    useVercelBlob,
   };
 }

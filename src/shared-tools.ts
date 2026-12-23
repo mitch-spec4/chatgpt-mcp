@@ -1,7 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import type { SharedItem, SharedStore } from "./store.js";
+import type { SharedSpace } from "./space.js";
+import type { SharedItem } from "./store.js";
 
 const MAX_CONTENT_CHARS = 200_000;
 
@@ -18,7 +19,7 @@ export const formatItem = (item: SharedItem) =>
   `# #${item.id}: ${item.title}\n(last saved by ${item.savedBy}, ${item.updatedAt}, version ${item.version})\n\n${item.content}`;
 
 /** Tools for the space every connected app can read and write. */
-export function registerSharedTools(server: McpServer, store: SharedStore, app: string): void {
+export function registerSharedTools(server: McpServer, space: SharedSpace, app: string): void {
   server.registerTool(
     "share",
     {
@@ -32,7 +33,7 @@ export function registerSharedTools(server: McpServer, store: SharedStore, app: 
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
     async (input) => {
-      const item = store.add({ ...input, savedBy: app });
+      const item = await space.write((store) => store.add({ ...input, savedBy: app }));
       return text(`Saved as #${item.id}: ${item.title}. The other apps can now read it.`);
     },
   );
@@ -58,7 +59,9 @@ export function registerSharedTools(server: McpServer, store: SharedStore, app: 
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
     async ({ query, saved_by, limit }) => {
-      const items = store.search({ query, savedBy: saved_by, limit });
+      const items = await space.read((store) =>
+        store.search({ query, savedBy: saved_by, limit }),
+      );
       if (items.length === 0) return text("Nothing in the shared space matches.");
       return text(
         items
@@ -78,7 +81,9 @@ export function registerSharedTools(server: McpServer, store: SharedStore, app: 
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
     async ({ ids }) => {
-      const found = ids.map((itemId) => ({ itemId, item: store.get(itemId) }));
+      const found = await space.read((store) =>
+        ids.map((itemId) => ({ itemId, item: store.get(itemId) })),
+      );
       return text(
         found
           .map(({ itemId, item }) => (item ? formatItem(item) : `#${itemId} does not exist.`))
@@ -103,9 +108,11 @@ export function registerSharedTools(server: McpServer, store: SharedStore, app: 
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     },
     async ({ id: itemId, version, ...change }) => {
-      const item = store.update(itemId, version, { ...change, savedBy: app });
+      const item = await space.write((store) =>
+        store.update(itemId, version, { ...change, savedBy: app }),
+      );
       if (item) return text(`Updated #${item.id}: ${item.title}. It is now version ${item.version}.`);
-      const current = store.get(itemId);
+      const current = await space.read((store) => store.get(itemId));
       return text(
         current
           ? `#${itemId} was changed by ${current.savedBy} and is now version ${current.version}. Read it again and merge your changes.`
@@ -125,7 +132,7 @@ export function registerSharedTools(server: McpServer, store: SharedStore, app: 
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     },
     async ({ id: itemId }) =>
-      store.delete(itemId)
+      (await space.write((store) => store.delete(itemId)))
         ? text(`Deleted #${itemId}.`)
         : text(`#${itemId} does not exist.`, true),
   );

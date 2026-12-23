@@ -33,6 +33,25 @@ launch plan and check the numbers", then ask ChatGPT to "have Claude review Gemi
   API. It doesn't know your chats or memories, so include what it needs or point it to shared items.
 - **Share files or images.** Shared items are text.
 
+## Run it free on Vercel
+
+This is the always-on option. It fits Vercel's free Hobby plan, which is for personal,
+non-commercial use, and needs no payment card.
+
+1. Import this repository as a Vercel project with the **Express** framework preset.
+2. Under **Storage**, create a **private** Blob store and connect it to the project. Shared items
+   are kept there, because Vercel has no lasting disk.
+3. Add these environment variables for **Production**: `CONNECTOR_PASSWORD` (12 or more characters)
+   and `AUTH_SECRET` (`openssl rand -hex 32`). API keys are optional.
+4. Redeploy, then [connect the apps](#connect-the-apps) to
+   `https://<your-project>.vercel.app/mcp`. `PUBLIC_URL` is worked out for you.
+
+Environment variable changes only take effect after a redeploy.
+
+The free Blob allowance includes 2,000 saves a month. If you pass a limit, Vercel blocks the shared
+space for 30 days instead of charging you. Each save rewrites the whole database, so this setup is
+meant for one person's notes.
+
 ## Run it free on GitHub
 
 GitHub Codespaces can run the hub at no cost and without a payment card.
@@ -124,7 +143,8 @@ or changing something.
 - Only enter your password if you just started connecting an app yourself.
 - Access tokens last an hour and refresh tokens 90 days. They can't be revoked one by one: change
   `AUTH_SECRET` to sign every app out. Changing only the password doesn't end existing logins.
-- Shared items are stored unencrypted in `DATA_DIR`. The log has model names, timings and errors, not
+- Shared items are stored in `DATA_DIR`, or in your private Blob store on Vercel. The hub doesn't
+  encrypt them itself. The log has model names, timings and errors, not
   prompts or answers. What you ask an AI goes to that company under its API terms.
 
 ## Troubleshooting

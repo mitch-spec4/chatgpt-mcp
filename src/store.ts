@@ -15,6 +15,8 @@ export interface SharedItem {
 
 export type SharedSummary = Omit<SharedItem, "content"> & { snippet: string };
 
+export const DATABASE_FILE = "shared.db";
+
 const COLUMNS =
   "i.id, i.title, i.content, i.saved_by AS savedBy, i.version, i.updated_at AS updatedAt";
 
@@ -26,7 +28,7 @@ export class SharedStore {
   constructor(directory: string) {
     if (directory !== ":memory:") mkdirSync(directory, { recursive: true });
     this.db = new DatabaseSync(
-      directory === ":memory:" ? directory : path.join(directory, "shared.db"),
+      directory === ":memory:" ? directory : path.join(directory, DATABASE_FILE),
     );
     this.db.exec(`
       PRAGMA journal_mode = WAL;

@@ -4,6 +4,7 @@ import { createChatGPT } from "./providers/chatgpt.js";
 import { createClaude } from "./providers/claude.js";
 import { createGemini } from "./providers/gemini.js";
 import type { Provider } from "./providers/types.js";
+import { localSpace, remoteSpace, vercelBlobFile } from "./space.js";
 import { SharedStore } from "./store.js";
 
 function orExit<T>(start: () => T, hint = ""): T {
@@ -16,8 +17,11 @@ function orExit<T>(start: () => T, hint = ""): T {
 }
 
 const config = orExit(() => loadConfig(process.env));
-const store = orExit(
-  () => new SharedStore(config.dataDir),
+const space = orExit(
+  () =>
+    config.useVercelBlob
+      ? remoteSpace(vercelBlobFile())
+      : localSpace(new SharedStore(config.dataDir)),
   `Could not open the shared space. Check that DATA_DIR (${config.dataDir}) is writable: `,
 );
 
@@ -32,7 +36,7 @@ if (config.geminiApiKey) {
   providers.push(createGemini({ apiKey: config.geminiApiKey, model: config.geminiModel }));
 }
 
-const server = createApp(config, { providers, store }).listen(config.port, (error) => {
+const server = createApp(config, { providers, space }).listen(config.port, (error) => {
   if (error) throw error;
   const askable = providers.map(({ name }) => name).join(", ") || "none, no API keys are set";
   console.log(`Listening on port ${config.port}. Server URL for the apps: ${config.mcpUrl.href}`);
@@ -42,7 +46,7 @@ const server = createApp(config, { providers, store }).listen(config.port, (erro
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
     server.close(() => {
-      store.close();
+      space.close();
       process.exit(0);
     });
     setTimeout(() => process.exit(0), 10_000).unref();

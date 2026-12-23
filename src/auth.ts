@@ -79,7 +79,10 @@ const safeEqual = (a: string, b: string) => timingSafeEqual(digest(a), digest(b)
  * everything at once; there is no way to revoke a single token.
  */
 export class PasswordOAuthProvider implements OAuthServerProvider {
-  /** Authorization codes already redeemed, mapped to when they expire. */
+  /**
+   * Authorization codes already redeemed, mapped to when they expire. Kept per
+   * instance, so on a multi-instance host PKCE is what stops a stolen code.
+   */
   private readonly usedCodes = new Map<string, number>();
 
   constructor(
