@@ -33,7 +33,34 @@ launch plan and check the numbers", then ask ChatGPT to "have Claude review Gemi
   API. It doesn't know your chats or memories, so include what it needs or point it to shared items.
 - **Share files or images.** Shared items are text.
 
-## Set up
+## Run it free on GitHub
+
+GitHub Codespaces can run the hub at no cost and without a payment card.
+
+1. [Create the codespace](https://codespaces.new/mitch-spec4/chatgpt-mcp?quickstart=1). It installs
+   and starts the hub, then prints your server URL in the terminal.
+2. If it says one step is left, open the **Ports** tab, right-click port 3000 and choose
+   **Port Visibility → Public**. Public means the apps can reach it. They still need your password.
+3. Find your password in `.env`, on the `CONNECTOR_PASSWORD` line.
+4. [Connect the apps](#connect-the-apps).
+
+**It only works while the codespace is running.** This is a free workspace, not a full-time server:
+
+- It stops after 30 minutes idle, or up to 4 hours if you raise
+  [the timeout](https://github.com/settings/codespaces). Requests from the apps may not count as
+  activity. No run lasts more than 12 hours.
+- To start it again, reopen it from <https://github.com/codespaces>. The URL and password stay the
+  same, but the port goes back to private, so repeat step 2.
+- A free account gets 120 core-hours a month, which is 60 hours on this 2-core machine. With no
+  payment method on file, GitHub blocks further use at the limit instead of charging you.
+- **GitHub deletes a stopped codespace after 30 days, along with your shared items.** To prevent
+  that, open its **…** menu on <https://github.com/codespaces> and turn on **Keep codespace**.
+
+Sharing is free. For the ask tools, Gemini has a free tier: add `GEMINI_API_KEY` and
+`GEMINI_MODEL=gemini-helium` to `.env`, then restart the hub with Ctrl+C and
+`bash scripts/codespace.sh`. Asking ChatGPT or Claude needs a paid API key. Never commit `.env`.
+
+## Run it anywhere else
 
 You need Node 22.13 or later.
 

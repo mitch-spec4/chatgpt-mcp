@@ -1,0 +1,10 @@
+{
+  "name": "AI hub",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:22",
+  "features": { "ghcr.io/devcontainers/features/github-cli:1": {} },
+  "hostRequirements": { "cpus": 2 },
+  "forwardPorts": [3000],
+  "portsAttributes": { "3000": { "label": "AI hub", "onAutoForward": "silent" } },
+  "postCreateCommand": "npm ci && npm run build",
+  "postAttachCommand": "bash scripts/codespace.sh"
+}
