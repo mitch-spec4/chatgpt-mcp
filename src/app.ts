@@ -9,10 +9,18 @@ import { PasswordOAuthProvider, SCOPE } from "./auth.js";
 import type { Config } from "./config.js";
 import { createMcpServer } from "./mcp.js";
 import type { Provider } from "./providers/types.js";
+import type { SharedSpace } from "./space.js";
+
+function parseBasic(encoded: string): { username: string; password: string } {
+  const decoded = Buffer.from(encoded, "base64").toString();
+  const colon = decoded.indexOf(":");
+  // Our IDs and secrets contain no characters that URL encoding would change.
+  return { username: decoded.slice(0, colon), password: decoded.slice(colon + 1) };
+}
 
 export function createApp(
   config: Config,
-  providers: { claude?: Provider; gemini?: Provider },
+  { providers, space }: { providers: Provider[]; space: SharedSpace },
 ): Express {
   const app = express();
   app.disable("x-powered-by");
@@ -24,13 +32,23 @@ export function createApp(
     res.json({ status: "ok" });
   });
 
+  // Some clients send their secret in a Basic header, which the SDK doesn't read.
+  app.post("/token", express.urlencoded({ extended: false, inflate: false }), (req, _res, next) => {
+    const [scheme, encoded] = (req.headers.authorization ?? "").split(" ");
+    if (scheme?.toLowerCase() === "basic" && encoded) {
+      const { username, password } = parseBasic(encoded);
+      req.body = { ...req.body, client_id: username, client_secret: password };
+    }
+    next();
+  });
+
   const auth = new PasswordOAuthProvider(config);
   app.use(
     mcpAuthRouter({
       provider: auth,
       issuerUrl: config.publicUrl,
       resourceServerUrl: config.mcpUrl,
-      resourceName: "Claude and Gemini",
+      resourceName: "AI hub",
       scopesSupported: [SCOPE],
     }),
   );
@@ -49,7 +67,12 @@ export function createApp(
 
   // Stateless: each request gets its own server, so any instance can handle it.
   app.post("/mcp", async (req, res) => {
-    const server = createMcpServer({ ...providers, timeoutMs: config.modelTimeoutMs });
+    const server = createMcpServer({
+      app: String(req.auth?.extra?.app),
+      providers,
+      space,
+      timeoutMs: config.modelTimeoutMs,
+    });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     // Closing also aborts model calls still running for a client that went away.
     res.on("close", () => {

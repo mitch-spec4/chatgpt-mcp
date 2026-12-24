@@ -2,7 +2,7 @@ const escapeHtml = (value: string) =>
   value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 
 export function loginPage(options: {
-  clientName?: string;
+  app: string;
   redirectHost: string;
   failed: boolean;
   fields: Record<string, string | undefined>;
@@ -11,13 +11,13 @@ export function loginPage(options: {
     .filter((entry): entry is [string, string] => entry[1] !== undefined)
     .map(([name, value]) => `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`)
     .join("\n      ");
-  const client = escapeHtml(options.clientName ?? "An app");
+  const client = escapeHtml(options.app);
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Connect to Claude and Gemini</title>
+  <title>Connect to your AI hub</title>
   <style>
     :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
     body { display: grid; place-items: center; min-height: 100vh; margin: 0; }
@@ -31,8 +31,9 @@ export function loginPage(options: {
 </head>
 <body>
   <main>
-    <h1>Connect to Claude and Gemini</h1>
-    <p><strong>${client}</strong> (${escapeHtml(options.redirectHost)}) wants to ask Claude and Gemini questions using this server's API keys.</p>
+    <h1>Connect to your AI hub</h1>
+    <p><strong>${client}</strong> (${escapeHtml(options.redirectHost)}) wants to read and change everything in your shared space, and ask the other AIs questions using your API keys.</p>
+    <p>Only continue if you just started connecting ${client} yourself.</p>
     <form method="post" action="/authorize">
       ${hidden}
       <label for="password">Connector password</label>

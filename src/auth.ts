@@ -20,7 +20,38 @@ import type {
 import type { Config } from "./config.js";
 import { loginPage } from "./login-page.js";
 
-export const SCOPE = "models:ask";
+export const SCOPE = "hub";
+
+export type AppName = "ChatGPT" | "Claude" | "Gemini";
+
+/** Google sends every one of these when it registers, so all must be accepted. */
+const GOOGLE_HOSTS = new Set([
+  "oauth-redirect.googleusercontent.com",
+  "oauth-redirect-sandbox.googleusercontent.com",
+  "oauth-redirect-test.googleusercontent.com",
+]);
+
+/** Which app owns a login callback address. Undefined means it isn't one we know. */
+export function appForRedirect(uri: string): AppName | undefined {
+  if (!URL.canParse(uri)) return undefined;
+  const url = new URL(uri);
+  if (url.protocol !== "https:" || url.port || url.username || url.password) return undefined;
+  switch (url.hostname) {
+    case "chatgpt.com":
+      return url.pathname === "/connector_platform_oauth_redirect" ||
+        /^\/connector\/oauth\/[\w-]+$/.test(url.pathname)
+        ? "ChatGPT"
+        : undefined;
+    case "claude.ai":
+    case "claude.com":
+      return url.pathname === "/api/mcp/auth_callback" ? "Claude" : undefined;
+    default:
+      return GOOGLE_HOSTS.has(url.hostname) &&
+        /^\/[ra]\/user_bound_custom-mcp-[\w.-]+$/.test(url.pathname)
+        ? "Gemini"
+        : undefined;
+  }
+}
 
 const CODE_TTL = 5 * 60;
 const ACCESS_TTL = 60 * 60;
@@ -29,7 +60,7 @@ const REFRESH_TTL = 90 * 24 * 60 * 60;
 interface Payloads {
   client: { redirectUris: string[]; name?: string; public: boolean };
   code: { clientId: string; redirectUri: string; challenge: string; jti: string };
-  access: { clientId: string };
+  access: { clientId: string; app: string };
   refresh: { clientId: string };
 }
 
@@ -48,7 +79,10 @@ const safeEqual = (a: string, b: string) => timingSafeEqual(digest(a), digest(b)
  * everything at once; there is no way to revoke a single token.
  */
 export class PasswordOAuthProvider implements OAuthServerProvider {
-  /** Authorization codes already redeemed, mapped to when they expire. */
+  /**
+   * Authorization codes already redeemed, mapped to when they expire. Kept per
+   * instance, so on a multi-instance host PKCE is what stops a stolen code.
+   */
   private readonly usedCodes = new Map<string, number>();
 
   constructor(
@@ -143,7 +177,7 @@ export class PasswordOAuthProvider implements OAuthServerProvider {
       .type("html")
       .send(
         loginPage({
-          clientName: client.client_name,
+          app: appForRedirect(params.redirectUri) ?? client.client_name ?? "An app",
           redirectHost: new URL(params.redirectUri).host,
           failed,
           fields: {
@@ -210,6 +244,7 @@ export class PasswordOAuthProvider implements OAuthServerProvider {
       token,
       clientId: data.clientId,
       scopes: [SCOPE],
+      extra: { app: data.app },
       expiresAt: data.exp,
       resource: this.config.mcpUrl,
     };
@@ -217,8 +252,10 @@ export class PasswordOAuthProvider implements OAuthServerProvider {
 
   private issueTokens(client: OAuthClientInformationFull): OAuthTokens {
     const clientId = fingerprint(client.client_id);
+    // The callback address is the only trustworthy sign of which app this is.
+    const app = appForRedirect(client.redirect_uris[0] ?? "") ?? client.client_name ?? "Another app";
     return {
-      access_token: this.seal("access", { clientId }, ACCESS_TTL),
+      access_token: this.seal("access", { clientId, app }, ACCESS_TTL),
       refresh_token: this.seal("refresh", { clientId }, REFRESH_TTL),
       token_type: "Bearer",
       expires_in: ACCESS_TTL,
@@ -242,16 +279,7 @@ export class PasswordOAuthProvider implements OAuthServerProvider {
   }
 
   private isAllowedRedirect(uri: string): boolean {
-    if (this.config.allowedRedirectUris.includes(uri)) return true;
-    if (!URL.canParse(uri)) return false;
-    const url = new URL(uri);
-    return (
-      url.origin === "https://chatgpt.com" &&
-      !url.username &&
-      !url.password &&
-      (url.pathname === "/connector_platform_oauth_redirect" ||
-        /^\/connector\/oauth\/[\w-]+$/.test(url.pathname))
-    );
+    return this.config.allowedRedirectUris.includes(uri) || appForRedirect(uri) !== undefined;
   }
 
   private clientSecret(clientId: string): string {
